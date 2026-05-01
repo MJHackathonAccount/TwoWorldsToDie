@@ -146,6 +146,7 @@
         }
         
         let gameState = {
+            gameMode: 'title', // 'title', 'playing', 'gameOver'
             currentWorld: 'nightmare', // 'nightmare' or 'chibi'
             player: {
                 x: 400,
@@ -177,6 +178,20 @@
         
         document.addEventListener('keydown', (e) => {
             keys[e.key.toLowerCase()] = true;
+            
+            // Title screen - any key starts game
+            if (gameState.gameMode === 'title') {
+                startGame();
+                e.preventDefault();
+                return;
+            }
+            
+            // Title screen - any key starts game
+            if (gameState.gameMode === 'title') {
+                startGame();
+                e.preventDefault();
+                return;
+            }
             
             if (e.key.toLowerCase() === 'shift' || e.key.toLowerCase() === 'q') {
                 swapWorld();
@@ -313,6 +328,120 @@
                 ctx.fill();
                 ctx.restore();
             }
+        }
+        
+        // Game mode functions
+        function startGame() {
+            gameState.gameMode = 'playing';
+            gameState.startTime = Date.now();
+            updateWorldIndicator();
+            startBackgroundMusic();
+        }
+        
+        function renderTitleScreen() {
+            const time = Date.now() * 0.001;
+            
+            // Animated dual-world background
+            const splitX = canvas.width / 2 + Math.sin(time * 2) * 50;
+            
+            // Nightmare side
+            const nightmareGradient = ctx.createRadialGradient(
+                splitX/2, canvas.height/2, 0,
+                splitX/2, canvas.height/2, splitX
+            );
+            nightmareGradient.addColorStop(0, '#4a1a4a');
+            nightmareGradient.addColorStop(0.7, '#2d1b3d');
+            nightmareGradient.addColorStop(1, '#1a0d1a');
+            ctx.fillStyle = nightmareGradient;
+            ctx.fillRect(0, 0, splitX, canvas.height);
+            
+            // Chibi side
+            const chibiGradient = ctx.createRadialGradient(
+                splitX + (canvas.width - splitX)/2, canvas.height/2, 0,
+                splitX + (canvas.width - splitX)/2, canvas.height/2, canvas.width - splitX
+            );
+            chibiGradient.addColorStop(0, '#87ceeb');
+            chibiGradient.addColorStop(0.7, '#e6f3ff');
+            chibiGradient.addColorStop(1, '#b0e0e6');
+            ctx.fillStyle = chibiGradient;
+            ctx.fillRect(splitX, 0, canvas.width - splitX, canvas.height);
+            
+            // Animated particles on nightmare side
+            ctx.save();
+            ctx.globalAlpha = 0.3;
+            for (let i = 0; i < 8; i++) {
+                const x = (splitX * (i + 1) / 9) + Math.sin(time * 3 + i) * 20;
+                const y = canvas.height/3 + Math.cos(time * 2 + i) * 60;
+                ctx.fillStyle = '#8b0000';
+                ctx.beginPath();
+                ctx.arc(x, y, 8 + Math.sin(time * 4 + i) * 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            
+            // Animated particles on chibi side
+            ctx.save();
+            ctx.globalAlpha = 0.4;
+            for (let i = 0; i < 10; i++) {
+                const x = splitX + ((canvas.width - splitX) * (i + 1) / 11) + Math.cos(time * 2.5 + i) * 15;
+                const y = canvas.height/4 + Math.sin(time * 1.8 + i) * 40;
+                ctx.fillStyle = '#ffb6c1';
+                ctx.beginPath();
+                ctx.arc(x, y, 6 + Math.cos(time * 5 + i) * 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            
+            // Central divider with glow effect
+            ctx.save();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3 + Math.sin(time * 6) * 2;
+            ctx.shadowColor = '#ffffff';
+            ctx.shadowBlur = 10 + Math.sin(time * 4) * 5;
+            ctx.beginPath();
+            ctx.moveTo(splitX, 0);
+            ctx.lineTo(splitX, canvas.height);
+            ctx.stroke();
+            ctx.restore();
+            
+            // Main title with dramatic effects
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            
+            // Title shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+            ctx.font = 'bold 52px serif';
+            ctx.fillText('TWO WORLDS', canvas.width/2 + 3, canvas.height/2 - 40 + 3);
+            ctx.fillText('TO DIE', canvas.width/2 + 3, canvas.height/2 + 20 + 3);
+            
+            // Animated title with gradient
+            const titleGradient = ctx.createLinearGradient(0, canvas.height/2 - 60, 0, canvas.height/2 + 40);
+            titleGradient.addColorStop(0, `hsl(${320 + Math.sin(time * 3) * 30}, 90%, 70%)`);
+            titleGradient.addColorStop(0.5, '#ffffff');
+            titleGradient.addColorStop(1, `hsl(${200 + Math.cos(time * 2) * 20}, 80%, 75%)`);
+            ctx.fillStyle = titleGradient;
+            ctx.font = 'bold 52px serif';
+            ctx.fillText('TWO WORLDS', canvas.width/2, canvas.height/2 - 40);
+            ctx.fillText('TO DIE', canvas.width/2, canvas.height/2 + 20);
+            
+            // Subtitle with pulsing effect
+            ctx.font = 'bold 18px sans-serif';
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.7 + Math.sin(time * 4) * 0.3})`;
+            ctx.fillText('Survive Two Worlds • Eliminate Across Dimensions', canvas.width/2, canvas.height/2 + 80);
+            
+            // Animated "Press Any Key" with bouncing effect
+            const bounceY = Math.sin(time * 6) * 8;
+            ctx.font = 'bold 24px sans-serif';
+            ctx.fillStyle = `rgba(255, 255, 100, ${0.8 + Math.sin(time * 8) * 0.2})`;
+            ctx.fillText('PRESS ANY KEY TO BEGIN', canvas.width/2, canvas.height - 100 + bounceY);
+            
+            // Controls preview
+            ctx.font = '16px monospace';
+            ctx.fillStyle = 'rgba(200, 200, 200, 0.8)';
+            ctx.fillText('WASD: Move • SHIFT: Swap Worlds • Survive Both Realms', canvas.width/2, canvas.height - 60);
+            
+            ctx.restore();
         }
         
         // Game functions
@@ -665,6 +794,7 @@
         
         function gameOver() {
             gameState.gameRunning = false;
+            gameState.gameMode = 'gameOver';
             
             // Calculate survival time
             const survivalTime = Date.now() - gameState.startTime;
@@ -690,6 +820,7 @@
         
         function restartGame() {
             gameState = {
+                gameMode: 'playing',
                 currentWorld: 'nightmare',
                 player: {
                     x: 400,
@@ -973,7 +1104,14 @@
         }
         
         function gameLoop() {
-            if (gameState.gameRunning) {
+            // Title screen mode
+            if (gameState.gameMode === 'title') {
+                renderTitleScreen();
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+            
+            if (gameState.gameRunning && gameState.gameMode === 'playing') {
                 movePlayer();
                 moveEnemies();
                 spawnEnemy();
@@ -993,9 +1131,12 @@
                 }
             }
             
-            // Always update particles and render
-            updateParticles();
-            render();
+            // Always update particles and render (except in title mode)
+            if (gameState.gameMode !== 'title') {
+                updateParticles();
+                render();
+            }
+            
             requestAnimationFrame(gameLoop);
         }
         
