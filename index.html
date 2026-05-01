@@ -146,7 +146,7 @@
         }
         
         let gameState = {
-            gameMode: 'title', // 'title', 'playing', 'gameOver'
+            gameMode: 'title', // 'title', 'playing', 'recap', 'gameOver'
             currentWorld: 'nightmare', // 'nightmare' or 'chibi'
             player: {
                 x: 400,
@@ -170,7 +170,9 @@
             lastSpawn: 0,
             spawnRate: 2000, // milliseconds
             gameRunning: true,
-            startTime: Date.now()
+            startTime: Date.now(),
+            worldSwaps: 0,
+            totalEnemiesSpawned: 0
         };
         
         // Input handling
@@ -444,11 +446,130 @@
             ctx.restore();
         }
         
+        function renderRecapScreen() {
+            const time = Date.now() * 0.001;
+            
+            // Dark gradient background
+            const gradient = ctx.createRadialGradient(
+                canvas.width/2, canvas.height/2, 0,
+                canvas.width/2, canvas.height/2, canvas.width * 0.7
+            );
+            gradient.addColorStop(0, '#2a1a3a');
+            gradient.addColorStop(0.6, '#1a0d2a');
+            gradient.addColorStop(1, '#0d0520');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Floating memorial particles
+            ctx.save();
+            ctx.globalAlpha = 0.2;
+            for (let i = 0; i < 12; i++) {
+                const x = (canvas.width * (i + 1) / 13) + Math.sin(time * 2 + i) * 30;
+                const y = canvas.height/3 + Math.cos(time * 1.5 + i) * 80;
+                ctx.fillStyle = '#663366';
+                ctx.beginPath();
+                ctx.arc(x, y, 4 + Math.sin(time * 4 + i) * 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            
+            const survivalTime = gameState.lastSurvivalTime || 0;
+            const newRecord = gameState.isNewRecord || false;
+            
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            
+            // Title
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+            ctx.font = 'bold 42px serif';
+            ctx.fillText('FINAL REPORT', canvas.width/2 + 2, 80 + 2);
+            
+            const titleGradient = ctx.createLinearGradient(0, 60, 0, 100);
+            titleGradient.addColorStop(0, '#ff6666');
+            titleGradient.addColorStop(1, '#ffaaaa');
+            ctx.fillStyle = titleGradient;
+            ctx.font = 'bold 42px serif';
+            ctx.fillText('FINAL REPORT', canvas.width/2, 80);
+            
+            // Main stats box
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+            ctx.fillRect(canvas.width/2 - 200, 130, 400, 280);
+            ctx.strokeStyle = '#666';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(canvas.width/2 - 200, 130, 400, 280);
+            
+            // Survival time (main stat)
+            ctx.font = 'bold 32px sans-serif';
+            if (newRecord) {
+                ctx.fillStyle = `hsl(${60 + Math.sin(time * 8) * 20}, 90%, 70%)`;
+                ctx.fillText('NEW RECORD!', canvas.width/2, 170);
+                ctx.font = 'bold 28px sans-serif';
+            }
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText('Survived:', canvas.width/2, newRecord ? 200 : 170);
+            
+            ctx.font = 'bold 36px monospace';
+            ctx.fillStyle = '#00ff88';
+            ctx.fillText(formatTime(survivalTime), canvas.width/2, newRecord ? 235 : 205);
+            
+            // Secondary stats
+            ctx.font = 'bold 18px sans-serif';
+            ctx.fillStyle = '#cccccc';
+            const statsY = newRecord ? 280 : 250;
+            
+            ctx.fillText(`Score: ${gameState.score}`, canvas.width/2 - 80, statsY);
+            ctx.fillText(`Eliminated: ${gameState.eliminated}`, canvas.width/2 + 80, statsY);
+            
+            ctx.fillText(`Worlds Swapped: ${gameState.worldSwaps || 0}`, canvas.width/2 - 80, statsY + 30);
+            ctx.fillText(`Enemies Faced: ${gameState.totalEnemiesSpawned || 0}`, canvas.width/2 + 80, statsY + 30);
+            
+            // Performance analysis
+            const efficiency = gameState.eliminated > 0 ? (gameState.eliminated / (gameState.totalEnemiesSpawned || 1) * 100).toFixed(1) : 0;
+            const swapRate = survivalTime > 0 ? ((gameState.worldSwaps || 0) / (survivalTime / 1000) * 60).toFixed(1) : 0;
+            
+            ctx.font = '14px sans-serif';
+            ctx.fillStyle = '#999';
+            ctx.fillText(`Elimination Efficiency: ${efficiency}%`, canvas.width/2, statsY + 70);
+            ctx.fillText(`Swaps per Minute: ${swapRate}`, canvas.width/2, statsY + 90);
+            
+            // Achievement badges
+            const achievements = [];
+            if (survivalTime >= 30000) achievements.push('🏆 Survivor');
+            if (gameState.eliminated >= 5) achievements.push('⚔️ Slayer');
+            if ((gameState.worldSwaps || 0) >= 10) achievements.push('🌀 World Walker');
+            if (efficiency >= 50) achievements.push('🎯 Tactician');
+            if (newRecord) achievements.push('👑 Record Holder');
+            
+            if (achievements.length > 0) {
+                ctx.font = 'bold 16px sans-serif';
+                ctx.fillStyle = '#ffdd44';
+                ctx.fillText('ACHIEVEMENTS EARNED:', canvas.width/2, 440);
+                
+                ctx.font = '18px sans-serif';
+                achievements.forEach((achievement, i) => {
+                    ctx.fillText(achievement, canvas.width/2, 465 + i * 25);
+                });
+            }
+            
+            // Instructions with pulsing effect
+            const pulse = 0.7 + Math.sin(time * 6) * 0.3;
+            ctx.font = 'bold 20px sans-serif';
+            ctx.fillStyle = `rgba(255, 255, 100, ${pulse})`;
+            ctx.fillText('R: Play Again  |  Any Key: Main Menu', canvas.width/2, canvas.height - 40);
+            
+            ctx.restore();
+        }
+        
         // Game functions
         function swapWorld() {
             if (!gameState.gameRunning) return;
             
             gameState.currentWorld = gameState.currentWorld === 'nightmare' ? 'chibi' : 'nightmare';
+            
+            // Track world swaps for stats
+            gameState.worldSwaps = (gameState.worldSwaps || 0) + 1;
+            
             updateWorldIndicator();
             
             // Audio feedback
@@ -581,6 +702,9 @@
                 
                 enemies.push(enemy);
                 gameState.lastSpawn = Date.now();
+                
+                // Track total enemies spawned for stats
+                gameState.totalEnemiesSpawned = (gameState.totalEnemiesSpawned || 0) + 1;
             }
         }
         
@@ -794,22 +918,22 @@
         
         function gameOver() {
             gameState.gameRunning = false;
-            gameState.gameMode = 'gameOver';
             
-            // Calculate survival time
+            // Calculate survival time and store for recap
             const survivalTime = Date.now() - gameState.startTime;
+            gameState.lastSurvivalTime = survivalTime;
             
             // Check for new best time
+            gameState.isNewRecord = false;
             if (survivalTime > bestTime) {
                 bestTime = survivalTime;
                 localStorage.setItem('bestTime', bestTime);
+                gameState.isNewRecord = true;
                 bestTimeElement.textContent = `Best: ${formatTime(bestTime)} (NEW!)`;
-                worldIndicator.textContent = `NEW RECORD! ${formatTime(survivalTime)} - Press R to Restart`;
-            } else {
-                worldIndicator.textContent = `GAME OVER ${formatTime(survivalTime)} - Press R to Restart`;
             }
             
-            worldIndicator.style.color = '#ff0000';
+            // Transition to recap screen
+            gameState.gameMode = 'recap';
             
             // Death sound
             playSound(150, 500, 'sawtooth');
@@ -844,7 +968,9 @@
                 lastSpawn: 0,
                 spawnRate: 2000,
                 gameRunning: true,
-                startTime: Date.now()
+                startTime: Date.now(),
+                worldSwaps: 0,
+                totalEnemiesSpawned: 0
             };
             
             scoreElement.textContent = '0';
@@ -1107,6 +1233,13 @@
             // Title screen mode
             if (gameState.gameMode === 'title') {
                 renderTitleScreen();
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+            
+            // Recap screen mode
+            if (gameState.gameMode === 'recap') {
+                renderRecapScreen();
                 requestAnimationFrame(gameLoop);
                 return;
             }
