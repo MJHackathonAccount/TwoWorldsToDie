@@ -336,11 +336,13 @@
         function startGame() {
             gameState.gameMode = 'playing';
             gameState.startTime = Date.now();
+            worldIndicator.style.display = 'block';  // Show during gameplay
             updateWorldIndicator();
             startBackgroundMusic();
         }
         
         function renderTitleScreen() {
+            worldIndicator.style.display = 'none';  // Hide during title screen
             const time = Date.now() * 0.001;
             
             // Animated dual-world background
@@ -447,6 +449,7 @@
         }
         
         function renderRecapScreen() {
+            worldIndicator.style.display = 'none';  // Hide during recap screen
             const time = Date.now() * 0.001;
             
             // Dark gradient background
@@ -918,6 +921,7 @@
         
         function gameOver() {
             gameState.gameRunning = false;
+            worldIndicator.style.display = 'none';  // Hide when game ends
             
             // Calculate survival time and store for recap
             const survivalTime = Date.now() - gameState.startTime;
@@ -976,6 +980,7 @@
             scoreElement.textContent = '0';
             eliminatedElement.textContent = '0';
             timerElement.textContent = '00:00';
+            worldIndicator.style.display = 'block';  // Show during gameplay
             updateWorldIndicator();
             
             // Clear particles
@@ -1275,7 +1280,7 @@
         
         // Initialize game
         loadSprites();
-        updateWorldIndicator();
+        worldIndicator.style.display = 'none';  // Initially hidden until gameplay starts
         
         // Initialize audio context on first user interaction
         document.addEventListener('click', () => {
