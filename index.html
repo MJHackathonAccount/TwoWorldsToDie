@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Two Places to Die</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #111;
+            font-family: 'Courier New', monospace;
+        }
+        
+        canvas {
+            border: 2px solid #333;
+            background: #000;
+        }
+        
+        .ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-size: 18px;
+            z-index: 100;
+        }
+        
+        .world-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 24px;
+            font-weight: bold;
+            color: rgba(255, 255, 255, 0.8);
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+            pointer-events: none;
+            z-index: 50;
+        }
+        
+        .controls {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            color: #ccc;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="ui">
+        <div>Score: <span id="score">0</span></div>
+        <div>Eliminated: <span id="eliminated">0</span></div>
+        <div>Time: <span id="timer">00:00</span></div>
+        <div id="bestTime" style="font-size: 14px; color: #999;"></div>
+    </div>
+    
+    <div class="world-indicator" id="worldIndicator">NIGHTMARE REALM</div>
+    
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    
+    <div class="controls">
+        WASD/Arrows: Move | SHIFT/Q: Swap Worlds | R: Restart
+    </div>
+
+    <script>
+        // Game state
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const worldIndicator = document.getElementById('worldIndicator');
+        const scoreElement = document.getElementById('score');
+        const eliminatedElement = document.getElementById('eliminated');
+        const timerElement = document.getElementById('timer');
+        const bestTimeElement = document.getElementById('bestTime');
+        
+        // Audio system
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        let backgroundMusicGain;
+        let musicOscillators = [];
+        
+        // Particle system
+        const particles = [];
+        
+        // Timer system
+        let gameStartTime = Date.now();
+        let bestTime = localStorage.getItem('bestTime') || 0;
+        
+        // Sprite assets - Load actual images
+        const sprites = {
+            loaded: false,
+            player: null,
+            horrorEnemies: [],
+            chibiEnemies: [],
+            loadedCount: 0,
+            totalSprites: 9 // 1 player + 4 horror + 4 chibi
+        };
+        
+        // Load sprites function
+        function loadSprites() {
+            // Load player sprite
+            sprites.player = new Image();
+            sprites.player.onload = () => checkAllSpritesLoaded();
+            sprites.player.onerror = () => {
+                console.log('Failed to load player sprite, using fallback');
+                sprites.player = null;
+                checkAllSpritesLoaded();
+            };
+            sprites.player.src = 'assets/PC.png';
+            
+            // Load horror enemy sprites
+            for(let i = 0; i < 4; i++) {
+                const img = new Image();
+                img.onload = () => checkAllSpritesLoaded();
+                img.onerror = () => {
+                    console.log(`Failed to load horror sprite ${i+1}`);
+                    checkAllSpritesLoaded();
+                };
+                img.src = `assets/horror_sprite_${i+1}.png`;
+                sprites.horrorEnemies.push(img);
+            }
+            
+            // Load chibi enemy sprites 
+            for(let i = 0; i < 4; i++) {
+                const img = new Image();
+                img.onload = () => checkAllSpritesLoaded();
+                img.onerror = () => {
+                    console.log(`Failed to load chibi sprite ${i+1}`);
+                    checkAllSpritesLoaded();
+                };
+                img.src = `assets/chibi_sprite_${i+1}.png`;
+                sprites.chibiEnemies.push(img);
+            }
+        }
+        
+        function checkAllSpritesLoaded() {
+            sprites.loadedCount++;
+            if (sprites.loadedCount >= sprites.totalSprites) {
+                sprites.loaded = true;
+                console.log('All sprites loaded successfully!');
+            }
+        }
+        
+        let gameState = {
+            currentWorld: 'nightmare', // 'nightmare' or 'chibi'
+            player: {
+                x: 400,
+                y: 300,
+                size: 48, // Increased from 20 to show sprite detail
+                speed: 3
+            },
+            nightmareEnemies: [],
+            chibiEnemies: [],
+            platforms: [
+                // Create more strategic platform layout
+                {x: 100, y: 150, width: 200, height: 25},   // Top left platform
+                {x: 500, y: 200, width: 200, height: 25},   // Top right platform  
+                {x: 250, y: 350, width: 300, height: 25},   // Large center platform
+                {x: 50, y: 500, width: 150, height: 25},    // Bottom left platform
+                {x: 600, y: 480, width: 150, height: 25},   // Bottom right platform
+                {x: 350, y: 50, width: 100, height: 25},    // Small top center platform
+            ],
+            score: 0,
+            eliminated: 0,
+            lastSpawn: 0,
+            spawnRate: 2000, // milliseconds
+            gameRunning: true,
+            startTime: Date.now()
+        };
+        
+        // Input handling
+        const keys = {};
+        
+        document.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            
+            if (e.key.toLowerCase() === 'shift' || e.key.toLowerCase() === 'q') {
+                swapWorld();
+                e.preventDefault();
+            }
+            
+            if (e.key.toLowerCase() === 'r') {
+                restartGame();
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+        
+        // Audio functions
+        function playSound(frequency, duration = 100, type = 'sine') {
+            const oscillator = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+            
+            oscillator.connect(gain);
+            gain.connect(audioContext.destination);
+            
+            oscillator.frequency.setValueAtTime(frequency, audioContext.currentTime);
+            oscillator.type = type;
+            
+            gain.gain.setValueAtTime(0.1, audioContext.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + duration / 1000);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + duration / 1000);
+        }
+        
+        function startBackgroundMusic() {
+            stopBackgroundMusic();
+            
+            backgroundMusicGain = audioContext.createGain();
+            backgroundMusicGain.connect(audioContext.destination);
+            backgroundMusicGain.gain.setValueAtTime(0.05, audioContext.currentTime);
+            
+            if (gameState.currentWorld === 'nightmare') {
+                // Dark, ominous ambient drone
+                const baseFreq = 55; // Low A
+                for (let i = 0; i < 3; i++) {
+                    const osc = audioContext.createOscillator();
+                    osc.connect(backgroundMusicGain);
+                    osc.frequency.setValueAtTime(baseFreq * (1 + i * 0.5), audioContext.currentTime);
+                    osc.type = 'sawtooth';
+                    osc.start();
+                    musicOscillators.push(osc);
+                }
+            } else {
+                // Light, cheerful melody
+                const notes = [261.63, 329.63, 392.00, 523.25]; // C, E, G, C
+                notes.forEach((freq, i) => {
+                    const osc = audioContext.createOscillator();
+                    osc.connect(backgroundMusicGain);
+                    osc.frequency.setValueAtTime(freq, audioContext.currentTime);
+                    osc.type = 'triangle';
+                    osc.start();
+                    musicOscillators.push(osc);
+                });
+            }
+        }
+        
+        function stopBackgroundMusic() {
+            musicOscillators.forEach(osc => {
+                try { osc.stop(); } catch(e) {}
+            });
+            musicOscillators = [];
+        }
+        
+        function formatTime(ms) {
+            const seconds = Math.floor(ms / 1000);
+            const minutes = Math.floor(seconds / 60);
+            const secs = seconds % 60;
+            return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        }
+        
+        // Initialize best time display
+        if (bestTime > 0) {
+            bestTimeElement.textContent = `Best: ${formatTime(bestTime)}`;
+        }
+        
+        // Particle system
+        function createParticle(x, y, type = 'ambient') {
+            particles.push({
+                x: x,
+                y: y,
+                vx: (Math.random() - 0.5) * 2,
+                vy: (Math.random() - 0.5) * 2,
+                life: 1.0,
+                decay: 0.01 + Math.random() * 0.01,
+                size: 2 + Math.random() * 3,
+                type: type
+            });
+        }
+        
+        function updateParticles() {
+            // Spawn ambient particles
+            if (Math.random() < 0.3) {
+                createParticle(
+                    Math.random() * canvas.width,
+                    Math.random() * canvas.height,
+                    'ambient'
+                );
+            }
+            
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= p.decay;
+                
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+        
+        function drawParticles() {
+            for (let p of particles) {
+                ctx.save();
+                ctx.globalAlpha = p.life;
+                
+                if (gameState.currentWorld === 'nightmare') {
+                    ctx.fillStyle = p.type === 'explosion' ? '#ff4444' : '#660066';
+                } else {
+                    ctx.fillStyle = p.type === 'explosion' ? '#ffff44' : '#44aaff';
+                }
+                
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        // Game functions
+        function swapWorld() {
+            if (!gameState.gameRunning) return;
+            
+            gameState.currentWorld = gameState.currentWorld === 'nightmare' ? 'chibi' : 'nightmare';
+            updateWorldIndicator();
+            
+            // Audio feedback
+            playSound(gameState.currentWorld === 'nightmare' ? 200 : 400, 200, 'square');
+            
+            // Start appropriate background music
+            startBackgroundMusic();
+            
+            // Visual feedback
+            canvas.style.filter = 'brightness(1.5)';
+            setTimeout(() => {
+                canvas.style.filter = 'brightness(1)';
+            }, 100);
+            
+            // Create particles for world swap
+            for (let i = 0; i < 20; i++) {
+                createParticle(
+                    gameState.player.x + (Math.random() - 0.5) * 100,
+                    gameState.player.y + (Math.random() - 0.5) * 100,
+                    'explosion'
+                );
+            }
+        }
+        
+        function updateWorldIndicator() {
+            if (gameState.currentWorld === 'nightmare') {
+                worldIndicator.textContent = 'YOU RETURNED';
+                worldIndicator.style.color = '#ff4444';
+            } else {
+                worldIndicator.textContent = 'WELCOME FRIEND :)';
+                worldIndicator.style.color = '#44ff44';
+            }
+        }
+        
+        function movePlayer() {
+            if (!gameState.gameRunning) return;
+            
+            let newX = gameState.player.x;
+            let newY = gameState.player.y;
+            
+            if (keys['a'] || keys['arrowleft']) newX -= gameState.player.speed;
+            if (keys['d'] || keys['arrowright']) newX += gameState.player.speed;
+            if (keys['w'] || keys['arrowup']) newY -= gameState.player.speed;
+            if (keys['s'] || keys['arrowdown']) newY += gameState.player.speed;
+            
+            // Boundary checking
+            newX = Math.max(gameState.player.size/2, Math.min(canvas.width - gameState.player.size/2, newX));
+            newY = Math.max(gameState.player.size/2, Math.min(canvas.height - gameState.player.size/2, newY));
+            
+            // Platform collision
+            const playerRect = {
+                x: newX - gameState.player.size/2,
+                y: newY - gameState.player.size/2,
+                width: gameState.player.size,
+                height: gameState.player.size
+            };
+            
+            let collision = false;
+            for (let platform of gameState.platforms) {
+                if (rectCollision(playerRect, platform)) {
+                    collision = true;
+                    break;
+                }
+            }
+            
+            if (!collision) {
+                gameState.player.x = newX;
+                gameState.player.y = newY;
+            }
+        }
+        
+        function rectCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+        
+        function spawnEnemy() {
+            if (Date.now() - gameState.lastSpawn < gameState.spawnRate) return;
+            
+            const enemies = gameState.currentWorld === 'nightmare' ? gameState.nightmareEnemies : gameState.chibiEnemies;
+            
+            let attempts = 0;
+            let validPosition = false;
+            let x, y;
+            
+            while (!validPosition && attempts < 10) {
+                x = Math.random() * (canvas.width - 40) + 20;
+                y = Math.random() * (canvas.height - 40) + 20;
+                
+                // Check if position is clear
+                validPosition = true;
+                
+                // Check against platforms (with buffer to avoid spawning too close)
+                for (let platform of gameState.platforms) {
+                    const buffer = 35; // Increased buffer around platforms
+                    if (x > platform.x - buffer && x < platform.x + platform.width + buffer &&
+                        y > platform.y - buffer && y < platform.y + platform.height + buffer) {
+                        validPosition = false;
+                        break;
+                    }
+                }
+                
+                // Check against other enemies
+                for (let enemy of enemies) {
+                    if (Math.abs(enemy.x - x) < 40 && Math.abs(enemy.y - y) < 40) {
+                        validPosition = false;
+                        break;
+                    }
+                }
+                
+                // Check against player
+                if (Math.abs(gameState.player.x - x) < 60 && Math.abs(gameState.player.y - y) < 60) {
+                    validPosition = false;
+                }
+                
+                attempts++;
+            }
+            
+            if (validPosition) {
+                const enemy = {
+                    x: x,
+                    y: y,
+                    size: 32, // Increased from 16 to show sprite detail
+                    speed: 0.8 + Math.random() * 0.4,
+                    type: gameState.currentWorld === 'nightmare' ? 'horror' : 'chibi',
+                    animFrame: 0
+                };
+                
+                enemies.push(enemy);
+                gameState.lastSpawn = Date.now();
+            }
+        }
+        
+        function moveEnemies() {
+            const enemies = gameState.currentWorld === 'nightmare' ? gameState.nightmareEnemies : gameState.chibiEnemies;
+            
+            for (let enemy of enemies) {
+                // Simple pathfinding toward player with platform avoidance
+                const dx = gameState.player.x - enemy.x;
+                const dy = gameState.player.y - enemy.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance > 0) {
+                    // Calculate desired movement
+                    let moveX = (dx / distance) * enemy.speed;
+                    let moveY = (dy / distance) * enemy.speed;
+                    
+                    // Check for platform collisions and adjust path
+                    const newX = enemy.x + moveX;
+                    const newY = enemy.y + moveY;
+                    
+                    const enemyRect = {
+                        x: newX - enemy.size/2,
+                        y: newY - enemy.size/2,
+                        width: enemy.size,
+                        height: enemy.size
+                    };
+                    
+                    let collision = false;
+                    for (let platform of gameState.platforms) {
+                        if (rectCollision(enemyRect, platform)) {
+                            collision = true;
+                            break;
+                        }
+                    }
+                    
+                    if (!collision) {
+                        // Safe to move normally
+                        enemy.x = newX;
+                        enemy.y = newY;
+                    } else {
+                        // Try moving around the platform
+                        // Try horizontal movement only
+                        let altX = enemy.x + moveX;
+                        let altRect = {
+                            x: altX - enemy.size/2,
+                            y: enemy.y - enemy.size/2,
+                            width: enemy.size,
+                            height: enemy.size
+                        };
+                        
+                        let horizontalSafe = true;
+                        for (let platform of gameState.platforms) {
+                            if (rectCollision(altRect, platform)) {
+                                horizontalSafe = false;
+                                break;
+                            }
+                        }
+                        
+                        if (horizontalSafe) {
+                            enemy.x = altX;
+                        } else {
+                            // Try vertical movement only
+                            let altY = enemy.y + moveY;
+                            altRect = {
+                                x: enemy.x - enemy.size/2,
+                                y: altY - enemy.size/2,
+                                width: enemy.size,
+                                height: enemy.size
+                            };
+                            
+                            let verticalSafe = true;
+                            for (let platform of gameState.platforms) {
+                                if (rectCollision(altRect, platform)) {
+                                    verticalSafe = false;
+                                    break;
+                                }
+                            }
+                            
+                            if (verticalSafe) {
+                                enemy.y = altY;
+                            }
+                            // If neither works, enemy stays in place (blocked by platform)
+                        }
+                    }
+                }
+                
+                // Animation (only for active world enemies)
+                enemy.animFrame += 0.1;
+            }
+        }
+        
+        function checkCollisions() {
+            // Player-enemy collision
+            const enemies = gameState.currentWorld === 'nightmare' ? gameState.nightmareEnemies : gameState.chibiEnemies;
+            
+            for (let enemy of enemies) {
+                const dx = gameState.player.x - enemy.x;
+                const dy = gameState.player.y - enemy.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < gameState.player.size/2 + enemy.size/2) {
+                    gameOver();
+                    return;
+                }
+            }
+            
+            // Cross-world enemy elimination
+            checkCrossWorldCollisions();
+        }
+        
+        function checkCrossWorldCollisions() {
+            const nightmareEnemies = gameState.nightmareEnemies;
+            const chibiEnemies = gameState.chibiEnemies;
+            
+            for (let i = nightmareEnemies.length - 1; i >= 0; i--) {
+                for (let j = chibiEnemies.length - 1; j >= 0; j--) {
+                    const nightmare = nightmareEnemies[i];
+                    const chibi = chibiEnemies[j];
+                    
+                    const dx = nightmare.x - chibi.x;
+                    const dy = nightmare.y - chibi.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (distance < 30) { // Collision threshold
+                        // Remove both enemies
+                        nightmareEnemies.splice(i, 1);
+                        chibiEnemies.splice(j, 1);
+                        
+                        gameState.eliminated++;
+                        gameState.score += 100;
+                        
+                        // Visual feedback
+                        createExplosion(nightmare.x, nightmare.y);
+                        
+                        eliminatedElement.textContent = gameState.eliminated;
+                        scoreElement.textContent = gameState.score;
+                        
+                        break; // Exit inner loop since nightmare enemy is removed
+                    }
+                }
+            }
+        }
+        
+        function createExplosion(x, y) {
+            // Audio feedback
+            playSound(800, 150, 'sawtooth');
+            
+            // Create particle explosion
+            for (let i = 0; i < 15; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8,
+                    life: 1.0,
+                    decay: 0.02,
+                    size: 3 + Math.random() * 4,
+                    type: 'explosion'
+                });
+            }
+        }
+        
+        function drawFallbackInactiveEnemy(enemy) {
+            if (enemy.type === 'horror') {
+                ctx.fillStyle = '#4a0000'; // Darker horror color for inactive
+                ctx.strokeStyle = '#800000';
+            } else {
+                ctx.fillStyle = '#cc4a85'; // Darker chibi color for inactive
+                ctx.strokeStyle = '#cc1493';
+            }
+            
+            ctx.lineWidth = 1;
+            ctx.fillRect(
+                enemy.x - enemy.size/2,
+                enemy.y - enemy.size/2,
+                enemy.size,
+                enemy.size
+            );
+            ctx.strokeRect(
+                enemy.x - enemy.size/2,
+                enemy.y - enemy.size/2,
+                enemy.size,
+                enemy.size
+            );
+        }
+        
+        function drawFallbackEnemy(enemy, wobble, scale) {
+            if (enemy.type === 'horror') {
+                ctx.fillStyle = '#8b0000';
+                ctx.strokeStyle = '#ff0000';
+            } else {
+                ctx.fillStyle = '#ff69b4';
+                ctx.strokeStyle = '#ff1493';
+            }
+            
+            ctx.lineWidth = 1;
+            ctx.fillRect(
+                enemy.x - (enemy.size * scale)/2,
+                enemy.y - (enemy.size * scale)/2 + wobble,
+                enemy.size * scale,
+                enemy.size * scale
+            );
+            ctx.strokeRect(
+                enemy.x - (enemy.size * scale)/2,
+                enemy.y - (enemy.size * scale)/2 + wobble,
+                enemy.size * scale,
+                enemy.size * scale
+            );
+        }
+        
+        function gameOver() {
+            gameState.gameRunning = false;
+            
+            // Calculate survival time
+            const survivalTime = Date.now() - gameState.startTime;
+            
+            // Check for new best time
+            if (survivalTime > bestTime) {
+                bestTime = survivalTime;
+                localStorage.setItem('bestTime', bestTime);
+                bestTimeElement.textContent = `Best: ${formatTime(bestTime)} (NEW!)`;
+                worldIndicator.textContent = `NEW RECORD! ${formatTime(survivalTime)} - Press R to Restart`;
+            } else {
+                worldIndicator.textContent = `GAME OVER ${formatTime(survivalTime)} - Press R to Restart`;
+            }
+            
+            worldIndicator.style.color = '#ff0000';
+            
+            // Death sound
+            playSound(150, 500, 'sawtooth');
+            
+            // Stop background music
+            stopBackgroundMusic();
+        }
+        
+        function restartGame() {
+            gameState = {
+                currentWorld: 'nightmare',
+                player: {
+                    x: 400,
+                    y: 300,
+                    size: 48, // Match the increased size
+                    speed: 3
+                },
+                nightmareEnemies: [],
+                chibiEnemies: [],
+                platforms: [
+                    // Create more strategic platform layout
+                    {x: 100, y: 150, width: 200, height: 25},   // Top left platform
+                    {x: 500, y: 200, width: 200, height: 25},   // Top right platform  
+                    {x: 250, y: 350, width: 300, height: 25},   // Large center platform
+                    {x: 50, y: 500, width: 150, height: 25},    // Bottom left platform
+                    {x: 600, y: 480, width: 150, height: 25},   // Bottom right platform
+                    {x: 350, y: 50, width: 100, height: 25},    // Small top center platform
+                ],
+                score: 0,
+                eliminated: 0,
+                lastSpawn: 0,
+                spawnRate: 2000,
+                gameRunning: true,
+                startTime: Date.now()
+            };
+            
+            scoreElement.textContent = '0';
+            eliminatedElement.textContent = '0';
+            timerElement.textContent = '00:00';
+            updateWorldIndicator();
+            
+            // Clear particles
+            particles.length = 0;
+            
+            // Start background music
+            startBackgroundMusic();
+        }
+        
+        function render() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Animated gradient backgrounds
+            const time = Date.now() * 0.001;
+            
+            if (gameState.currentWorld === 'nightmare') {
+                // Dark animated gradient for nightmare
+                const gradient = ctx.createRadialGradient(
+                    canvas.width/2 + Math.sin(time) * 100, 
+                    canvas.height/2 + Math.cos(time * 0.7) * 80, 0,
+                    canvas.width/2, canvas.height/2, canvas.width
+                );
+                gradient.addColorStop(0, '#2d1b3d');
+                gradient.addColorStop(0.5, '#1a0d1a');
+                gradient.addColorStop(1, '#0d0510');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                // Add floating nightmare elements
+                ctx.save();
+                ctx.globalAlpha = 0.1;
+                for (let i = 0; i < 5; i++) {
+                    const x = (canvas.width * (i + 1) / 6) + Math.sin(time + i) * 20;
+                    const y = canvas.height/2 + Math.cos(time * 0.5 + i) * 100;
+                    ctx.fillStyle = '#660022';
+                    ctx.beginPath();
+                    ctx.arc(x, y, 15 + Math.sin(time * 2 + i) * 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            } else {
+                // Bright animated gradient for chibi world
+                const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+                gradient.addColorStop(0, `hsl(${200 + Math.sin(time) * 20}, 70%, 85%)`);
+                gradient.addColorStop(0.5, '#e6f3ff');
+                gradient.addColorStop(1, `hsl(${180 + Math.cos(time) * 15}, 60%, 90%)`);
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                // Add floating cute elements
+                ctx.save();
+                ctx.globalAlpha = 0.2;
+                for (let i = 0; i < 8; i++) {
+                    const x = (canvas.width * (i + 1) / 9) + Math.cos(time + i) * 30;
+                    const y = 50 + (i % 2) * 40 + Math.sin(time * 0.7 + i) * 20;
+                    ctx.fillStyle = '#ffaacc';
+                    ctx.beginPath();
+                    ctx.arc(x, y, 8 + Math.sin(time * 3 + i) * 3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+            
+            // Draw platforms with enhanced visuals
+            
+            for (let platform of gameState.platforms) {
+                ctx.save();
+                
+                if (gameState.currentWorld === 'nightmare') {
+                    // Animated dark stone platforms
+                    const shadowOffset = Math.sin(time) * 2;
+                    
+                    // Shadow
+                    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                    ctx.fillRect(platform.x + shadowOffset, platform.y + shadowOffset, platform.width, platform.height);
+                    
+                    // Main platform with gradient
+                    const gradient = ctx.createLinearGradient(platform.x, platform.y, platform.x, platform.y + platform.height);
+                    gradient.addColorStop(0, '#555');
+                    gradient.addColorStop(0.5, '#333');
+                    gradient.addColorStop(1, '#222');
+                    ctx.fillStyle = gradient;
+                    ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+                    
+                    // Glowing edge
+                    ctx.strokeStyle = '#660033';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(platform.x, platform.y, platform.width, platform.height);
+                    
+                    // Animated texture lines
+                    ctx.strokeStyle = `rgba(100, 0, 50, ${0.5 + Math.sin(time * 2) * 0.2})`;
+                    ctx.lineWidth = 1;
+                    for (let i = 1; i < 4; i++) {
+                        const lineY = platform.y + (platform.height * i / 4);
+                        ctx.beginPath();
+                        ctx.moveTo(platform.x + 5, lineY);
+                        ctx.lineTo(platform.x + platform.width - 5, lineY);
+                        ctx.stroke();
+                    }
+                } else {
+                    // Bright magical platforms
+                    const glow = 5 + Math.sin(time * 3) * 2;
+                    
+                    // Glow effect
+                    ctx.shadowColor = '#44aaff';
+                    ctx.shadowBlur = glow;
+                    
+                    // Main platform with gradient
+                    const gradient = ctx.createLinearGradient(platform.x, platform.y, platform.x, platform.y + platform.height);
+                    gradient.addColorStop(0, '#aaffaa');
+                    gradient.addColorStop(0.5, '#88dd88');
+                    gradient.addColorStop(1, '#66bb66');
+                    ctx.fillStyle = gradient;
+                    ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+                    
+                    // Bright border
+                    ctx.strokeStyle = '#22aa22';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(platform.x, platform.y, platform.width, platform.height);
+                    
+                    // Sparkle effect
+                    for (let i = 0; i < 3; i++) {
+                        const sparkleX = platform.x + (platform.width * (i + 1) / 4) + Math.sin(time * 5 + i) * 10;
+                        const sparkleY = platform.y + platform.height/2 + Math.cos(time * 7 + i) * 3;
+                        ctx.fillStyle = `rgba(255, 255, 255, ${0.5 + Math.sin(time * 10 + i) * 0.5})`;
+                        ctx.beginPath();
+                        ctx.arc(sparkleX, sparkleY, 2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+                
+                ctx.restore();
+            }
+            
+            // Draw particles
+            drawParticles();
+            
+            // Draw player (actual sprite)
+            if (sprites.loaded && sprites.player && sprites.player.complete) {
+                const playerSize = gameState.player.size;
+                ctx.drawImage(
+                    sprites.player,
+                    gameState.player.x - playerSize/2,
+                    gameState.player.y - playerSize/2,
+                    playerSize,
+                    playerSize
+                );
+            } else {
+                // Fallback rectangle while loading
+                ctx.fillStyle = '#666';
+                ctx.strokeStyle = '#333';
+                ctx.lineWidth = 2;
+                ctx.fillRect(
+                    gameState.player.x - gameState.player.size/2,
+                    gameState.player.y - gameState.player.size/2,
+                    gameState.player.size,
+                    gameState.player.size
+                );
+                ctx.strokeRect(
+                    gameState.player.x - gameState.player.size/2,
+                    gameState.player.y - gameState.player.size/2,
+                    gameState.player.size,
+                    gameState.player.size
+                );
+            }
+            
+            // Draw enemies in active world
+            const enemies = gameState.currentWorld === 'nightmare' ? gameState.nightmareEnemies : gameState.chibiEnemies;
+            
+            for (let enemy of enemies) {
+                const wobble = Math.sin(enemy.animFrame) * 1;
+                const scale = 1 + Math.sin(enemy.animFrame * 3) * 0.05; // subtle scaling animation
+                
+                if (sprites.loaded) {
+                    let spriteArray, spriteIndex;
+                    
+                    if (enemy.type === 'horror') {
+                        spriteArray = sprites.horrorEnemies;
+                    } else {
+                        spriteArray = sprites.chibiEnemies;
+                    }
+                    
+                    // Cycle through sprite variations for animation
+                    spriteIndex = Math.floor(enemy.animFrame / 3) % spriteArray.length;
+                    const sprite = spriteArray[spriteIndex];
+                    
+                    if (sprite && sprite.complete) {
+                        ctx.save();
+                        ctx.translate(enemy.x, enemy.y + wobble);
+                        ctx.scale(scale, scale);
+                        
+                        // Draw sprite centered
+                        ctx.drawImage(
+                            sprite,
+                            -enemy.size/2,
+                            -enemy.size/2,
+                            enemy.size,
+                            enemy.size
+                        );
+                        ctx.restore();
+                    } else {
+                        // Fallback while sprite loads
+                        drawFallbackEnemy(enemy, wobble, scale);
+                    }
+                } else {
+                    // Fallback rectangles while sprites load
+                    drawFallbackEnemy(enemy, wobble, scale);
+                }
+            }
+            
+            // Draw inactive world enemies as translucent sprites
+            const inactiveEnemies = gameState.currentWorld === 'nightmare' ? gameState.chibiEnemies : gameState.nightmareEnemies;
+            
+            ctx.save();
+            ctx.globalAlpha = 0.4; // More visible than before
+            
+            for (let enemy of inactiveEnemies) {
+                if (sprites.loaded) {
+                    let spriteArray, spriteIndex;
+                    
+                    if (enemy.type === 'horror') {
+                        spriteArray = sprites.horrorEnemies;
+                    } else {
+                        spriteArray = sprites.chibiEnemies;
+                    }
+                    
+                    // Use frozen animation frame (don't advance animation for inactive enemies)
+                    spriteIndex = Math.floor(enemy.animFrame / 3) % spriteArray.length;
+                    const sprite = spriteArray[spriteIndex];
+                    
+                    if (sprite && sprite.complete) {
+                        // Draw sprite without wobble animation (frozen)
+                        ctx.drawImage(
+                            sprite,
+                            enemy.x - enemy.size/2,
+                            enemy.y - enemy.size/2,
+                            enemy.size,
+                            enemy.size
+                        );
+                    } else {
+                        // Fallback rectangle for inactive enemies
+                        drawFallbackInactiveEnemy(enemy);
+                    }
+                } else {
+                    // Fallback rectangles while sprites load
+                    drawFallbackInactiveEnemy(enemy);
+                }
+            }
+            
+            ctx.restore();
+        }
+        
+        function gameLoop() {
+            if (gameState.gameRunning) {
+                movePlayer();
+                moveEnemies();
+                spawnEnemy();
+                checkCollisions();
+                
+                // Update timer
+                const currentTime = Date.now();
+                const elapsedTime = currentTime - gameState.startTime;
+                timerElement.textContent = formatTime(elapsedTime);
+                
+                // Increase difficulty over time
+                gameState.score += 1;
+                scoreElement.textContent = gameState.score;
+                
+                if (gameState.score % 500 === 0 && gameState.spawnRate > 1000) {
+                    gameState.spawnRate -= 100;
+                }
+            }
+            
+            // Always update particles and render
+            updateParticles();
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Initialize game
+        loadSprites();
+        updateWorldIndicator();
+        
+        // Initialize audio context on first user interaction
+        document.addEventListener('click', () => {
+            if (audioContext.state === 'suspended') {
+                audioContext.resume().then(() => {
+                    startBackgroundMusic();
+                });
+            }
+        }, { once: true });
+        
+        gameLoop();
+    </script>
+</body>
+</html>
